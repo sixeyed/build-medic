@@ -48,6 +48,16 @@ the runner scale set. Note: ARC CRDs are not upgraded in place by Helm; a
 version bump means uninstalling the runner sets and controller and reinstalling
 (call this out before any upgrade).
 
+Repointing `githubConfigUrl` at a different repo needs the same treatment: a
+Helm upgrade alone leaves the scale set holding its registration ID from the
+old repo, and the listener crashes with `RunnerScaleSetNotFoundException`.
+Uninstall the runner set release and sync again so it registers fresh:
+
+```bash
+helm -n arc-runners uninstall arc-runner-set
+./deploy.py   # helmfile sync reinstalls and re-registers it
+```
+
 The runner scale set runs a **custom runner image** (Dockerfile in `runner/`)
 baked with the deploy/test toolchain — `kubectl`, `helm`, `helmfile`, `gh`,
 `python`+`pytest`+`pytest-split`. It needs **no build machinery** (no dind, no
