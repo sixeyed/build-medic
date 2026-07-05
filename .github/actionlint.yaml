@@ -1,0 +1,5 @@
+# Declares the self-hosted runner labels actionlint can't know about — the ARC
+# runner scale set install name used as `runs-on` in integration.yaml.
+self-hosted-runner:
+  labels:
+    - build-medic-runners

@@ -1,0 +1,104 @@
+# Platform releases for both clusters. Per-environment differences (containerd
+# socket path, runner min/max, githubConfigUrl, runner scale set name, whether
+# the medic is deployed) live in the environment overlays.
+#
+#   helmfile -e k3d    sync     # local
+#   helmfile -e sc-k8s sync     # home
+#
+# The build-medic release is gated by `deployMedic` so the baseline demo runs
+# with the agent ABSENT (none passes, misconfig+chaos fail). Flip deployMedic to
+# true to deploy the agent and re-run — the same builds then recover.
+environments:
+  k3d:
+    values:
+      - environments/k3d.yaml
+  sc-k8s:
+    values:
+      - environments/sc-k8s.yaml
+---
+repositories:
+  - name: chaos-mesh
+    url: https://charts.chaos-mesh.org
+
+releases:
+  - name: arc-controller
+    namespace: arc-systems
+    createNamespace: true
+    chart: oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set-controller
+    version: {{ .Values.arcVersion | quote }}
+
+  - name: arc-runner-set
+    namespace: arc-runners
+    createNamespace: true
+    chart: oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set
+    version: {{ .Values.arcVersion | quote }}
+    needs:
+      - arc-systems/arc-controller
+    values:
+      - githubConfigUrl: {{ .Values.githubConfigUrl | quote }}
+        # Names a pre-created secret. PAT auth uses a `github_token` key; a
+        # GitHub App uses github_app_id / installation_id / private_key. The
+        # chart auto-detects from the keys present.
+        githubConfigSecret: {{ .Values.githubConfigSecret | quote }}
+        runnerScaleSetName: {{ .Values.runnerScaleSetName | quote }}
+        minRunners: {{ .Values.minRunners }}
+        maxRunners: {{ .Values.maxRunners }}
+        # The cluster nodes carry a `sixeyed` DNS search domain; with the default
+        # ndots:5 the listener resolves `api.github.com.sixeyed` first, which a
+        # home wildcard answers with a local ingress (wrong TLS cert). ndots:1
+        # makes any dotted external hostname resolve absolute-first.
+        listenerTemplate:
+          spec:
+            containers:
+              - name: listener
+            dnsConfig:
+              options:
+                - name: ndots
+                  value: "1"
+        template:
+          spec:
+            serviceAccountName: arc-runner
+            dnsConfig:
+              options:
+                - name: ndots
+                  value: "1"
+            {{- if .Values.ghcrPullSecret }}
+            imagePullSecrets:
+              - name: {{ .Values.ghcrPullSecret | quote }}
+            {{- end }}
+            containers:
+              # A custom runner image must replicate the chart's default runner
+              # container, which runs the actions runner via run.sh. Overriding
+              # the container replaces it wholesale, so the command must be set
+              # explicitly — without it the pod no-ops and exits Succeeded
+              # without running its acquired job.
+              - name: runner
+                image: {{ .Values.runnerImage | quote }}
+                command: ["/home/runner/run.sh"]
+
+  - name: chaos-mesh
+    namespace: chaos-mesh
+    createNamespace: true
+    chart: chaos-mesh/chaos-mesh
+    version: {{ .Values.chaosMeshVersion | quote }}
+    values:
+      - chaosDaemon:
+          runtime: {{ .Values.chaosRuntime | quote }}
+          socketPath: {{ .Values.chaosSocketPath | quote }}
+
+  - name: build-medic
+    namespace: build-medic
+    createNamespace: true
+    chart: ../charts/build-medic
+    installed: {{ .Values.deployMedic }}
+    values:
+      - image:
+          repository: {{ .Values.medicImageRepository | quote }}
+          tag: {{ .Values.medicImageTag | quote }}
+        config:
+          model: {{ .Values.medicModel | quote }}
+          githubRepo: {{ .Values.medicGithubRepo | default "" | quote }}
+        {{- if .Values.ghcrPullSecret }}
+        imagePullSecrets:
+          - name: {{ .Values.ghcrPullSecret | quote }}
+        {{- end }}

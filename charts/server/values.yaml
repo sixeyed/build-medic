@@ -1,0 +1,62 @@
+# Per-client stack values. Instantiate once per client:
+#   helm install stack-2 ./charts/server --set client=2 --set image.tag=<sha>
+
+# The client index k. Templates every name and the `client` label.
+client: "0"
+
+image:
+  repository: build-medic/server
+  # image.tag is the knob the chaos run flips to a bad value to induce
+  # ImagePullBackOff. Defaults to the per-run SHA in CI; "local" for k3d import.
+  tag: "local"
+  pullPolicy: IfNotPresent
+
+# imagePullSecrets is empty on k3d (image imported); set on sc-k8s for GHCR.
+imagePullSecrets: []
+
+# Declared replica count. Stamped into medic/expected-replicas and reconciled
+# back to it if a misconfig scales the stack to 0.
+replicas: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    # resources.limits.memory is the knob flipped low to induce OOMKilled.
+    memory: 192Mi
+
+# Readiness/liveness probe config. A wrong path or port here induces the
+# "Running, never Ready" failure mode.
+readiness:
+  path: /readyz
+  port: 8000
+  initialDelaySeconds: 3
+  periodSeconds: 5
+  # Above the app's readyz_db_timeout_s (2s) so /readyz returns its 503 with a
+  # diagnosable reason before the kubelet cancels the probe.
+  timeoutSeconds: 4
+  failureThreshold: 3
+liveness:
+  path: /healthz
+  port: 8000
+  initialDelaySeconds: 5
+  periodSeconds: 10
+
+server:
+  port: 8000
+  logLevel: info
+
+db:
+  image: postgres:16
+  name: items
+  user: items
+  # password is generated into a Secret if left empty (see db-secret.yaml).
+  password: ""
+  storage: 1Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi

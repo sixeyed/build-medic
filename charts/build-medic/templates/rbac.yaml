@@ -1,0 +1,54 @@
+# Cluster-scoped access: nodes plus pod/StatefulSet access across all
+# namespaces (build namespaces appear and vanish dynamically). Verbs are narrow
+# (agent.md). What the agent acts on is constrained by its label-selector
+# watch filters, not by RBAC.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: build-medic
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: build-medic
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets", "deployments"]
+    verbs: ["get", "list", "watch", "patch"]
+  {{- if .Values.allowNodePatch }}
+  # Privileged and cluster-wide. patch = cordon/uncordon. Gate hard or drop
+  # outside the demo cluster (allowNodePatch=false).
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch", "patch"]
+  {{- else }}
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: build-medic
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: build-medic
+subjects:
+  - kind: ServiceAccount
+    name: build-medic
+    namespace: {{ .Release.Namespace }}

@@ -1,0 +1,42 @@
+# build-medic agent deployment values.
+
+image:
+  repository: build-medic/agent
+  tag: "local"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Namespace selection and behaviour (maps to build_medic/config.py env vars).
+config:
+  namespaceLabel: "medic/watch=true"
+  runnerNamespace: "arc-runners"
+  pollIntervalS: "5"
+  debounceS: "20"
+  verifyWindowS: "30"
+  maxConcurrency: "3"
+  maxTurns: "12"
+  maxBudgetUsd: "0.50"
+  model: "claude-sonnet-4-6"
+  runId: "local"
+  # owner/repo for linking escalations to the GitHub Actions run (empty = no link)
+  githubRepo: ""
+
+# Secrets are created at bootstrap (pwsh, from env) — the chart only references
+# them. Set existingSecret names; the keys are fixed by the contract.
+secrets:
+  # holds ANTHROPIC_API_KEY — when absent the agent runs playbook-only.
+  anthropic: "anthropic-api"
+  # holds ROCKETCHAT_WEBHOOK_URL — when absent escalations are logged.
+  rocketchat: "rocketchat-webhook"
+
+# Node patch (cordon/uncordon) is privileged. Toggle off to drop it from the
+# ClusterRole outside the demo cluster.
+allowNodePatch: true
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi

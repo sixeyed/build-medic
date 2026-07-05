@@ -1,0 +1,27 @@
+# Mode 4 pool — sustained server↔DB partition. The server cannot reach its
+# database, so /readyz (SELECT 1) fails and the pod never becomes Ready. Pod ops
+# do not help while the partition is active → the build-medic must diagnose
+# "database unreachable" from the server logs/events and escalate. __NS__ /
+# __CLIENT__ are substituted by the workflow / demo.sh.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: partition-__CLIENT__
+  namespace: __NS__
+spec:
+  action: partition
+  mode: all
+  duration: "300s"
+  direction: to
+  selector:
+    namespaces: [__NS__]
+    labelSelectors:
+      client: "__CLIENT__"
+      role: server
+  target:
+    mode: all
+    selector:
+      namespaces: [__NS__]
+      labelSelectors:
+        client: "__CLIENT__"
+        role: db

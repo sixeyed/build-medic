@@ -1,0 +1,88 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: build-medic
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: build-medic
+spec:
+  # Single replica — no leader election in the prototype, so two agents must
+  # never remediate the same pod (design.md).
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: build-medic
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: build-medic
+    spec:
+      serviceAccountName: build-medic
+      # The agent calls the Anthropic API (and Rocket.Chat) over the LAN. On a
+      # cluster whose nodes carry an extra DNS search domain, the default ndots:5
+      # makes `api.anthropic.com` resolve `api.anthropic.com.<search>` first,
+      # which a wildcard can answer with a local ingress (wrong TLS cert) — the
+      # LLM tier then hangs. ndots:1 resolves dotted external hostnames
+      # absolute-first.
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: MEDIC_NAMESPACE_LABEL
+              value: {{ .Values.config.namespaceLabel | quote }}
+            - name: MEDIC_RUNNER_NAMESPACE
+              value: {{ .Values.config.runnerNamespace | quote }}
+            - name: MEDIC_POLL_INTERVAL_S
+              value: {{ .Values.config.pollIntervalS | quote }}
+            - name: MEDIC_DEBOUNCE_S
+              value: {{ .Values.config.debounceS | quote }}
+            - name: MEDIC_VERIFY_WINDOW_S
+              value: {{ .Values.config.verifyWindowS | quote }}
+            - name: MEDIC_MAX_CONCURRENCY
+              value: {{ .Values.config.maxConcurrency | quote }}
+            - name: MEDIC_MAX_TURNS
+              value: {{ .Values.config.maxTurns | quote }}
+            - name: MEDIC_MAX_BUDGET_USD
+              value: {{ .Values.config.maxBudgetUsd | quote }}
+            - name: MEDIC_MODEL
+              value: {{ .Values.config.model | quote }}
+            - name: MEDIC_RUN_ID
+              value: {{ .Values.config.runId | quote }}
+            {{- if .Values.config.githubRepo }}
+            - name: MEDIC_GITHUB_REPO
+              value: {{ .Values.config.githubRepo | quote }}
+            {{- end }}
+            {{- if .Values.secrets.anthropic }}
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.anthropic }}
+                  key: ANTHROPIC_API_KEY
+                  optional: true
+            {{- end }}
+            {{- if .Values.secrets.rocketchat }}
+            # Rocket.Chat REST escalation (preferred) — URL/token/user-id/channel
+            # of the in-network Rocket.Chat. Webhook is the fallback. All optional
+            # so the agent logs escalations if the secret is absent.
+            {{- range $k := list "ROCKETCHAT_URL" "ROCKETCHAT_TOKEN" "ROCKETCHAT_USER_ID" "ROCKETCHAT_CHANNEL" "ROCKETCHAT_WEBHOOK_URL" }}
+            - name: {{ $k }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.secrets.rocketchat }}
+                  key: {{ $k }}
+                  optional: true
+            {{- end }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

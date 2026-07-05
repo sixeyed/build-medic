@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Env / secrets — never commit
+.env
+*.pem
+*.key
+
+# OS
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
+
+# Claude Code — personal/local files stay private
+CLAUDE.local.md
+.claude/settings.local.json
+
+# k8s / helm
+charts/**/charts/
+*.tgz

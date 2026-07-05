@@ -1,0 +1,31 @@
+# Mode 4 pool — sustained high latency between server and DB. Every DB round-trip
+# takes longer than /readyz's bounded DB-ping timeout, so the ping times out and
+# the pod never becomes Ready. Unlike a partition the packets flow, but too
+# slowly to be usable — the agent still sees "database unreachable (timeout)" and
+# must escalate. __NS__ / __CLIENT__ are substituted by the workflow / demo.sh.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: delay-__CLIENT__
+  namespace: __NS__
+spec:
+  action: delay
+  delay:
+    latency: "8s"
+    correlation: "100"
+    jitter: "0ms"
+  mode: all
+  duration: "300s"
+  direction: to
+  selector:
+    namespaces: [__NS__]
+    labelSelectors:
+      client: "__CLIENT__"
+      role: server
+  target:
+    mode: all
+    selector:
+      namespaces: [__NS__]
+      labelSelectors:
+        client: "__CLIENT__"
+        role: db

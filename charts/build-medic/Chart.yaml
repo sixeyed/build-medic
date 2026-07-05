@@ -1,0 +1,9 @@
+apiVersion: v2
+name: build-medic
+description: >-
+  The farm-wide build-medic agent — a single-replica Deployment with a
+  cluster-scoped ClusterRole, watching every build namespace plus the runner
+  namespace and nodes, and remediating stacks that fail to become ready.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

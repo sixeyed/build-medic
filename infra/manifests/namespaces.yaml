@@ -1,0 +1,15 @@
+# Platform namespaces, created before any release.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: build-medic
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: arc-systems
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: arc-runners

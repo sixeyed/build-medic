@@ -1,0 +1,73 @@
+{{- $dbName := include "stack.dbName" . -}}
+{{- $secretName := include "stack.dbSecretName" . -}}
+# Headless Service — gives db-sts-k-0 a stable DNS name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $dbName }}
+  labels:
+    {{- include "stack.commonLabels" . | nindent 4 }}
+    role: db
+spec:
+  clusterIP: None
+  selector:
+    client: {{ include "stack.client" . | quote }}
+    role: db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $dbName }}
+  labels:
+    {{- include "stack.commonLabels" . | nindent 4 }}
+    role: db
+spec:
+  serviceName: {{ $dbName }}
+  replicas: 1
+  selector:
+    matchLabels:
+      client: {{ include "stack.client" . | quote }}
+      role: db
+  template:
+    metadata:
+      labels:
+        {{- include "stack.commonLabels" . | nindent 8 }}
+        role: db
+    spec:
+      containers:
+        - name: postgres
+          image: {{ .Values.db.image | quote }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: {{ $secretName }}, key: username } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $secretName }}, key: password } }
+            - name: POSTGRES_DB
+              valueFrom: { secretKeyRef: { name: {{ $secretName }}, key: database } }
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "{{ .Values.db.user }}", "-d", "{{ .Values.db.name }}"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.db.resources | nindent 12 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.db.storage | quote }}

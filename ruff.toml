@@ -1,0 +1,20 @@
+# Lint + format config for all Python in the repo (agent/, backend/, deploy.py).
+# Run from the repo root: uvx ruff check . && uvx ruff format --check .
+target-version = "py312"
+line-length = 100
+
+[lint]
+select = [
+    "E",  # pycodestyle errors
+    "W",  # pycodestyle warnings
+    "F",  # pyflakes
+    "I",  # isort
+    "UP", # pyupgrade
+    "B",  # flake8-bugbear
+]
+
+[lint.per-file-ignores]
+# Tests use asserts and fixtures freely.
+"**/tests/*" = ["B011"]
+# Depends(...) in argument defaults is the idiomatic FastAPI DI pattern.
+"backend/app/*" = ["B008"]

@@ -1,0 +1,161 @@
+# Integration test pipeline — runs on the self-hosted ARC runners in-cluster.
+# Deploys the per-client stacks, runs the sharded tests, and (optionally) injects
+# a fault, while the build-medic remediates IF it is deployed. It consumes the
+# server image the Image CI produced (by SHA); it never builds an image.
+#
+# The same pipeline runs all four modes via the chaos_mode input:
+#   none                mode 1 — control, correct config, no fault
+#   misconfig           mode 2 — one client's stack mutated post-deploy (tier 1)
+#   chaos-recoverable   mode 3 — nodes cordoned, one client Pending (tier 2 fix)
+#   chaos-unrecoverable mode 4 — a random sustained Chaos Mesh fault (tier 2 escalate)
+#
+# With the agent ABSENT every fault mode fails (the injected client's slice can't
+# reach a healthy server). With the agent deployed, misconfig and
+# chaos-recoverable recover; chaos-unrecoverable still fails but raises one
+# accurate Rocket.Chat escalation.
+#
+# Manual trigger only (workflow_dispatch) — pushing to main must not kick off a
+# build-farm run. The run name surfaces the mode + whether the medic is active.
+name: integration
+run-name: >-
+  integration | mode ${{ inputs.chaos_mode == 'none' && '1' || inputs.chaos_mode == 'misconfig' && '2' || inputs.chaos_mode == 'chaos-recoverable' && '3' || '4' }} (${{ inputs.chaos_mode }}) | medic ${{ inputs.use_medic && 'on' || 'off' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      chaos_mode:
+        description: Injection mode for this run
+        type: choice
+        options: [none, misconfig, chaos-recoverable, chaos-unrecoverable]
+        default: none
+      use_medic:
+        description: Use the build-medic
+        type: boolean
+        default: true
+
+env:
+  # runs-on must equal the runner scale set install name (runnerScaleSetName).
+  RUNNER_SET: build-medic-runners
+  NAMESPACE: ci-run-${{ github.run_id }}
+  CHAOS_MODE: ${{ inputs.chaos_mode }}
+  # Whether the deployed build-medic should act on this run. The agent watches
+  # namespaces labelled medic/watch=true; when false, provision leaves the
+  # namespace unlabelled so the (still-running) agent ignores it — a baseline
+  # "without the agent" run needing no redeploy.
+  USE_MEDIC: ${{ inputs.use_medic }}
+  # The single client whose stack is faulted (its slice is the one that fails
+  # without the agent). The others are the live control.
+  CHAOS_TARGET: "0"
+  N_CLIENTS: "4"
+  IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/server
+  # image-ci builds the server image (tagged :SHA and :latest) only when
+  # backend/** changes, so github.sha has no image for workflow-only commits.
+  # Consume :latest — always the current server image. Override IMAGE_TAG via a
+  # repo/workflow var to pin a specific SHA when reproducibility matters.
+  IMAGE_TAG: ${{ vars.SERVER_IMAGE_TAG || 'latest' }}
+
+jobs:
+  provision:
+    runs-on: build-medic-runners
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create and (optionally) label the ephemeral build namespace
+        run: |
+          kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+          if [ "$USE_MEDIC" = "true" ]; then
+            kubectl label namespace "$NAMESPACE" medic/watch=true --overwrite
+            echo "provisioned $NAMESPACE (chaos_mode=$CHAOS_MODE, medic=ON)"
+          else
+            echo "provisioned $NAMESPACE (chaos_mode=$CHAOS_MODE, medic=OFF — unlabelled, the agent ignores it)"
+          fi
+
+  client:
+    needs: provision
+    runs-on: build-medic-runners
+    strategy:
+      fail-fast: false          # one bad stack must not cancel the others
+      matrix:
+        client: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy stack ${{ matrix.client }}
+        run: |
+          helm upgrade --install "stack-${{ matrix.client }}" ./charts/server \
+            --namespace "$NAMESPACE" \
+            --set client="${{ matrix.client }}" \
+            --set image.repository="$IMAGE_REPO" \
+            --set image.tag="$IMAGE_TAG" \
+            --set image.pullPolicy=Always \
+            --wait --timeout 5m
+
+      - name: Inject fault (target client only, gated on chaos_mode)
+        if: ${{ env.CHAOS_MODE != 'none' && matrix.client == fromJSON(env.CHAOS_TARGET) }}
+        run: |
+          set -euo pipefail
+          case "$CHAOS_MODE" in
+            misconfig)
+              # Mode 2 — spec drift; the deterministic playbook reconciles it.
+              echo "misconfig — typo'd image on stack ${{ matrix.client }}"
+              chaos/misconfig/bad-image.sh "$NAMESPACE" "${{ matrix.client }}"
+              ;;
+            chaos-recoverable)
+              # Mode 3 — cordon all nodes (cluster-wide) and force this client's
+              # pod Pending. Not spec drift: the LLM tier must diagnose the
+              # cordon via get_nodes and uncordon. Recovers IF the agent is up.
+              echo "chaos-recoverable — cordon nodes, force stack ${{ matrix.client }} Pending"
+              chaos/node/cordon-nodes.sh "$NAMESPACE" "${{ matrix.client }}"
+              ;;
+            chaos-unrecoverable)
+              # Mode 4 — a sustained Chaos Mesh fault the agent can't durably fix.
+              # The pool holds only genuinely-sustained, unrecoverable experiments
+              # (see chaos.md): three server↔DB NetworkChaos variants (partition /
+              # 100% loss / high delay), all of which the server reports as
+              # "database unreachable". One is picked at random and the agent is
+              # not told which. dns-error and *-memory-stress were evaluated and
+              # dropped — pooled connections / a fast DB restart let them self-heal,
+              # so the build wrongly passed.
+              pool=(network-partition network-loss network-delay)
+              pick="${pool[RANDOM % ${#pool[@]}]}"
+              echo "chaos-unrecoverable — experiment '$pick' on stack ${{ matrix.client }}"
+              sed -e "s/__NS__/$NAMESPACE/g" -e "s/__CLIENT__/${{ matrix.client }}/g" \
+                "chaos/experiments/${pick}.yaml" | kubectl apply -f -
+              ;;
+          esac
+          # Give the agent (if deployed) a chance to remediate before testing.
+          sleep "${MEDIC_GRACE:-30}"
+
+      - name: Run test slice ${{ matrix.client }}
+        env:
+          SERVER_URL: http://server-sts-${{ matrix.client }}-0.server-sts-${{ matrix.client }}.${{ env.NAMESPACE }}.svc.cluster.local:8000
+        run: |
+          group=$(( ${{ matrix.client }} + 1 ))   # pytest-split groups are 1-indexed
+          cd backend
+          # Exit code 5 = "no tests collected": with fewer tests than client
+          # shards a slice can be empty, which is not a failure.
+          pytest -q --splits "$N_CLIENTS" --group "$group" || {
+            rc=$?; [ "$rc" -eq 5 ] && echo "empty slice (ok)" || exit "$rc"; }
+
+  teardown:
+    needs: client
+    if: always()
+    runs-on: build-medic-runners
+    steps:
+      - uses: actions/checkout@v4
+      - name: Uncordon nodes (cleanup for chaos-recoverable)
+        # Never let a cleanup hiccup block the namespace delete below.
+        continue-on-error: true
+        run: |
+          # Always safe; a baseline (agent-absent) chaos-recoverable run leaves
+          # nodes cordoned, which would wedge the next build.
+          chaos/node/uncordon-nodes.sh
+      - name: Uninstall releases and delete the namespace
+        run: |
+          # Clear Chaos Mesh experiments first so their finalizers don't block
+          # the namespace delete.
+          kubectl delete podchaos,networkchaos,stresschaos --all \
+            -n "$NAMESPACE" --ignore-not-found || true
+          for k in $(seq 0 $(( N_CLIENTS - 1 ))); do
+            helm uninstall "stack-${k}" --namespace "$NAMESPACE" --ignore-not-found || true
+          done
+          kubectl delete namespace "$NAMESPACE" --ignore-not-found

@@ -1,0 +1,48 @@
+# RBAC for the ARC runner pods. The integration workflow runs kubectl/helm from
+# inside the runner, so its ServiceAccount needs to: create/delete the ephemeral
+# build namespace, deploy the per-client stacks (helm), inject Mode-2/Mode-3
+# faults (kubectl mutations + Chaos Mesh CRDs), and read pod/test state.
+#
+# Demo-grade breadth, cluster-scoped. Tighten to the build namespaces with
+# RoleBindings if this graduates past a prototype.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: arc-runner
+  namespace: arc-runners
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: arc-runner
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "create", "delete", "patch"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "services", "secrets", "persistentvolumeclaims", "configmaps", "events"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets", "deployments", "replicasets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Chaos Mesh experiments (chaos-unrecoverable mode).
+  - apiGroups: ["chaos-mesh.org"]
+    resources: ["*"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Node cordon/uncordon (chaos-recoverable mode + teardown cleanup).
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: arc-runner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: arc-runner
+subjects:
+  - kind: ServiceAccount
+    name: arc-runner
+    namespace: arc-runners

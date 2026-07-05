@@ -1,0 +1,29 @@
+# Home sc-k8s overlay (amd64, multiple nodes).
+arcVersion: "0.12.1"
+chaosMeshVersion: "2.7.0"
+
+# sc-k8s is k3s (confirmed: v1.34.4+k3s1), so use the k3s containerd socket —
+# same path as k3d.
+chaosRuntime: containerd
+chaosSocketPath: /run/k3s/containerd/containerd.sock
+
+githubConfigUrl: "https://github.com/sixeyed/build-medic"
+# Pre-created secret holding the GitHub PAT (key: github_token) for ARC auth.
+githubConfigSecret: "github-token"
+runnerScaleSetName: "build-medic-runners"
+minRunners: 1
+maxRunners: 8
+
+# Existing public images under the sixeyed org (ghcr.io/sixeyed/{runner,agent,
+# server}, tagged :latest). Public → no pull secret needed.
+runnerImage: "ghcr.io/sixeyed/runner:latest"
+ghcrPullSecret: ""
+
+# Deploy the agent so it can remediate. Left false for the agent-absent baseline;
+# set true (or `bootstrap.ps1 -DeployMedic`) for the runs that prove it working.
+deployMedic: false
+medicImageRepository: "ghcr.io/sixeyed/agent"
+medicImageTag: "latest"
+medicModel: "claude-sonnet-4-6"
+# Link escalations to the Actions run (owner/repo) — set to your public repo.
+medicGithubRepo: "sixeyed/build-medic"

@@ -1,0 +1,24 @@
+# Local k3d overlay.
+arcVersion: "0.12.1"
+chaosMeshVersion: "2.7.0"
+
+# k3s uses containerd at a non-default socket path.
+chaosRuntime: containerd
+chaosSocketPath: /run/k3s/containerd/containerd.sock
+
+# GitHub config — set githubConfigUrl to the repo/org that runs the workflow.
+githubConfigUrl: "https://github.com/your-org/build-medic"
+githubConfigSecret: "github-token"
+runnerScaleSetName: "build-medic-runners"
+minRunners: 0
+maxRunners: 4
+
+# Custom runner image — imported into k3d for the local loop (no pull secret).
+runnerImage: "build-medic/runner:local"
+ghcrPullSecret: ""
+
+# Baseline demo runs with the agent ABSENT. Flip to true to deploy and re-run.
+deployMedic: false
+medicImageRepository: "build-medic/agent"
+medicImageTag: "local"
+medicModel: "claude-sonnet-4-6"

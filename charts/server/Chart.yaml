@@ -1,0 +1,10 @@
+apiVersion: v2
+name: server
+description: >-
+  Per-client Build Medic stack — a single-pod server StatefulSet plus its own
+  single-pod Postgres StatefulSet. Instantiated once per client step as its own
+  release (stack-k). Every object carries client/role labels and the server
+  carries the medic/* declared-intent annotations the build-medic reconciles to.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

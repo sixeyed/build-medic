@@ -1,0 +1,49 @@
+# Image CI — runs on GitHub-hosted runners. Builds the server, runner, and agent
+# images and pushes them to GHCR (linux/amd64), tagged :latest and :<sha>.
+#
+# Manual trigger only: this demo reuses the existing public ghcr.io/sixeyed/*
+# images, so there's no need to rebuild on every push (and pushing to those
+# packages needs write access granted to this repo). Run it by hand — after
+# granting package write access — only when you actually want to rebuild.
+name: image-ci
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - name: server
+            context: backend
+          - name: runner
+            context: runner
+          - name: agent
+            context: agent
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.name }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}:latest
